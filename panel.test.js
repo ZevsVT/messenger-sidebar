@@ -163,3 +163,19 @@ test("starts the pinned panel in the selected conversation and rejects foreign U
   const rejected = await createPanel(undefined, false, false, "?pinned", `#${new URLSearchParams({ inbox: foreign })}`);
   assert.equal(rejected.element("#inbox").src, www + "/messages/");
 });
+
+test("retries the pinned inbox when the selected conversation stalls", async () => {
+  const conversation = web + "/messages/t/123";
+  const pinned = await createPanel(undefined, false, false, "?pinned", `#${new URLSearchParams({ inbox: conversation })}`);
+  assert.equal(pinned.element("#inbox").src, conversation);
+
+  const [[timeout, retry]] = pinned.timers;
+  pinned.timers.delete(timeout);
+  retry();
+
+  assert.equal(pinned.element("#inbox").src, web + "/messages/");
+  assert.equal(pinned.element("#status").hidden, false);
+  pinned.ready(web);
+  assert.equal(pinned.element("#status").hidden, true);
+  assert.equal(pinned.timers.size, 0);
+});

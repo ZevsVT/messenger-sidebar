@@ -8,7 +8,8 @@ try {
 } catch (error) {
   console.warn("Couldn't read the preferred Facebook host.", error);
 }
-if (isPinned) inboxUrl = messengerUrl(new URLSearchParams(location.hash.slice(1)).get("inbox")) ?? inboxUrl;
+let conversationUrl = isPinned ? messengerUrl(new URLSearchParams(location.hash.slice(1)).get("inbox")) : undefined;
+if (conversationUrl) inboxUrl = `${new URL(conversationUrl).origin}/messages/`;
 
 function messengerUrl(value) {
   const url = typeof value === "string" ? URL.parse(value) : null;
@@ -40,6 +41,7 @@ window.addEventListener("message", (event) => {
     }
     status.hidden = true;
     inboxUrl = `${event.origin}/messages/`;
+    reportPinnedStatus("ready");
     try {
       localStorage.setItem("inbox-origin", event.origin);
     } catch (error) {
@@ -75,14 +77,22 @@ preview.addEventListener("close", () => {
   attachment.removeAttribute("src");
 });
 
-async function openInbox() {
-  if (!inboxRulesReady) await configureInboxRules();
+function reportPinnedStatus(state) {
+  if (isPinned) window.parent?.opener?.postMessage({ type: "pinned-inbox-status", state }, location.origin);
+}
 
-  frame.src = inboxUrl;
+function loadInbox(url) {
+  frame.src = url;
   // Chrome's iframe load event also fires for blocked pages. Wait for the inbox content script.
   inboxTimeout = setTimeout(() => {
+    if (url !== inboxUrl) {
+      status.textContent = "Opening Messenger inbox…";
+      loadInbox(inboxUrl);
+      return;
+    }
     status.textContent = "Messenger didn’t open here. Use Open in tab to access Messages or sign in, then try Reload.";
-  }, 15000);
+    reportPinnedStatus("failed");
+  }, url === inboxUrl ? 15000 : 5000);
 }
 
 async function configureInboxRules() {
@@ -138,9 +148,13 @@ async function reloadInbox() {
   status.hidden = false;
 
   try {
-    await openInbox();
+    if (!inboxRulesReady) await configureInboxRules();
+    const url = conversationUrl ?? inboxUrl;
+    conversationUrl = undefined;
+    loadInbox(url);
   } catch (error) {
     showError("Couldn't load Messenger. Check Facebook site access or use Open in tab.", error);
+    reportPinnedStatus("failed");
   } finally {
     reload.disabled = false;
   }
@@ -194,15 +208,35 @@ keepOnTop.addEventListener("click", async () => {
     panel.style.cssText = "display: block; width: 100%; height: 100dvh; border: 0";
     const hash = new URLSearchParams({ inbox });
     panel.src = chrome.runtime.getURL("panel.html") + `?pinned#${hash}`;
-    pinnedDocument.body.append(panel);
-    keepOnTop.setAttribute("aria-pressed", "true");
+
+    let inboxOpened = false;
+    const failed = () => {
+      if (inboxOpened || pinnedWindow.closed) return;
+      pinnedWindow.close();
+      pinStatus.textContent = "Messenger couldn’t load in the pinned window. Try Keep on top again.";
+      pinStatus.hidden = false;
+    };
+    const timeout = setTimeout(failed, 25000);
+    const onPinnedStatus = async (event) => {
+      if (event.origin !== location.origin || event.source !== panel.contentWindow || event.data?.type !== "pinned-inbox-status") return;
+      if (event.data.state === "failed") failed();
+      if (event.data.state !== "ready" || inboxOpened || pinnedWindow.closed) return;
+
+      inboxOpened = true;
+      clearTimeout(timeout);
+      keepOnTop.setAttribute("aria-pressed", "true");
+      const openerTab = await chrome.tabs.getCurrent();
+      if (openerTab && !pinnedWindow.closed) {
+        await chrome.windows.update(openerTab.windowId, { state: "minimized" }).catch(console.warn);
+      }
+    };
+    window.addEventListener("message", onPinnedStatus);
     pinnedWindow.addEventListener("pagehide", () => {
+      clearTimeout(timeout);
+      window.removeEventListener("message", onPinnedStatus);
       keepOnTop.setAttribute("aria-pressed", "false");
     }, { once: true });
-    const openerTab = await chrome.tabs.getCurrent();
-    if (openerTab && !pinnedWindow.closed) {
-      await chrome.windows.update(openerTab.windowId, { state: "minimized" }).catch(console.warn);
-    }
+    pinnedDocument.body.append(panel);
   } catch (error) {
     pinnedWindow?.close();
     console.error(error);
