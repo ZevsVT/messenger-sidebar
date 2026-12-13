@@ -1,10 +1,27 @@
 const extensionOrigin = `chrome-extension://${chrome.runtime.id}`;
 if (location.ancestorOrigins[0] === extensionOrigin) {
+  const chatStyles = new CSSStyleSheet();
+  chatStyles.replaceSync(`
+    :root, .__fb-light-mode, .__fb-dark-mode { --header-height: 0px !important; }
+    [role="banner"]:not(main [role="banner"], [role="main"] [role="banner"]),
+    header:has(a[aria-label="Facebook"]) {
+      display: none !important;
+    }
+  `);
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, chatStyles];
+
   const facebookOrigins = ["https://www.facebook.com", "https://web.facebook.com"];
   let panelId;
+  let pinned;
   window.addEventListener("message", (event) => {
-    if (event.origin === extensionOrigin && event.source === window.parent && event.data?.type === "messenger-panel-id") {
+    if (event.origin !== extensionOrigin || event.source !== window.parent) return;
+    if (event.data?.type === "messenger-panel-id") {
       panelId = event.data.panelId;
+      pinned = event.data.pinned === true;
+    }
+    if (event.data?.type === "request-messenger-url" && event.ports[0]) {
+      event.ports[0].postMessage(location.href);
+      event.ports[0].close();
     }
   });
   window.parent.postMessage({ type: "request-messenger-panel-id" }, extensionOrigin);
@@ -43,7 +60,7 @@ if (location.ancestorOrigins[0] === extensionOrigin) {
     event.stopImmediatePropagation();
     const message = opensPreview
       ? { type: "preview-chat-media", panelId, url: imageUrl.href }
-      : { type: "open-chat-link", url: url.href, background };
+      : { type: "open-chat-link", url: url.href, background, pinned };
     chrome.runtime.sendMessage(message).catch(console.error);
   };
 

@@ -2,9 +2,9 @@
   "manifest_version": 3,
   "name": "Messenger Sidebar",
   "version": "1.6.1",
-  "description": "Open Facebook Messages in the browser side panel.",
+  "description": "Open Facebook Messages in a floating window or the browser side panel.",
   "minimum_chrome_version": "145",
-  "permissions": ["sidePanel", "declarativeNetRequestWithHostAccess"],
+  "permissions": ["sidePanel", "declarativeNetRequestWithHostAccess", "storage"],
   "host_permissions": ["https://www.facebook.com/*", "https://web.facebook.com/*"],
   "action": {
     "default_title": "Open Messenger"
@@ -22,6 +22,6 @@
     "run_at": "document_start"
   }],
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'none'; frame-src https://www.facebook.com https://web.facebook.com"
+    "extension_pages": "script-src 'self'; object-src 'none'; frame-src 'self' https://www.facebook.com https://web.facebook.com"
   }
 }

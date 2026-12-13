@@ -5,14 +5,24 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Messenger</title>
   <style>
-    :root { color-scheme: light dark; font: 14px system-ui, sans-serif; }
+    :root { color-scheme: light dark; font: 14px/20px system-ui, sans-serif; --line: color-mix(in srgb, CanvasText 16%, transparent); }
     body { display: flex; flex-direction: column; height: 100dvh; margin: 0; }
-    header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; }
-    header strong { margin-inline-end: auto; }
-    #inbox { flex: 1; width: 100%; border: 0; }
-    body:has(#collapse[aria-expanded="false"]) #inbox { visibility: hidden; }
-    #status { margin: 8px; }
-    #image-preview { max-width: calc(100% - 32px); }
+    header:not([hidden], [popover]) { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 8px; border-bottom: 1px solid var(--line); }
+    header:popover-open { display: flex; flex-direction: column; inset: 40px 4px auto auto; margin: 0; padding: 4px; border: 1px solid var(--line); border-radius: 8px; }
+    header:popover-open button { text-align: start; }
+    button { min-height: 32px; padding: 4px 8px; border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+    button:hover:not(:disabled), button[aria-pressed="true"] { background: color-mix(in srgb, CanvasText 8%, transparent); }
+    button:active:not(:disabled) { transform: translateY(1px); }
+    button:disabled { opacity: 0.5; cursor: default; }
+    button:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+    #options { position: absolute; z-index: 1; inset: 4px 4px auto auto; min-width: 32px; background-color: Canvas; font-size: 20px; }
+    #options:hover { background-color: color-mix(in srgb, Canvas 92%, CanvasText); }
+    #keep-on-top { font-weight: 600; }
+    #inbox { flex: 1; min-height: 0; width: 100%; border: 0; }
+    body:has(#collapse[aria-expanded="false"], #keep-on-top[aria-pressed="true"]) #inbox { visibility: hidden; }
+    body:has(#keep-on-top[aria-pressed="true"]) #status { display: none; }
+    #status, #pin-status { margin: 8px 12px; }
+    #image-preview { max-width: calc(100% - 32px); padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
     #image-preview img:not([hidden]) { display: block; max-width: 100%; max-height: 75dvh; margin: 8px auto 0; object-fit: contain; }
     #image-preview:has(#attachment:not([hidden])) { width: calc(100% - 32px); }
     #attachment { width: 100%; height: 75dvh; margin-top: 8px; border: 0; }
@@ -20,13 +30,15 @@
   <script src="panel.js" defer></script>
 </head>
 <body>
-  <header>
-    <strong>Messenger</strong>
+  <button type="button" id="options" popovertarget="messenger-actions" aria-label="Messenger options" title="Messenger options" hidden>⋯</button>
+  <header id="messenger-actions" aria-label="Messenger controls">
+    <button type="button" id="keep-on-top" aria-pressed="false" hidden>Keep on top</button>
     <button type="button" id="open-in-tab">Open in tab</button>
     <button type="button" id="reload">Reload</button>
     <button type="button" id="collapse" aria-controls="inbox" aria-expanded="true">Collapse</button>
   </header>
   <p id="status" role="status">Opening Messenger…</p>
+  <p id="pin-status" role="status" hidden></p>
   <iframe id="inbox" title="Messenger inbox" sandbox="allow-forms allow-same-origin allow-scripts" hidden></iframe>
   <dialog id="image-preview" aria-label="Shared media preview">
     <form method="dialog"><button type="submit">Close preview</button></form>

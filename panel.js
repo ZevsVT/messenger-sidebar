@@ -1,4 +1,6 @@
 const facebookOrigins = ["https://www.facebook.com", "https://web.facebook.com"];
+const isPopout = location.search === "?popout";
+const isPinned = location.search === "?pinned";
 let inboxUrl = `${facebookOrigins[0]}/messages/`;
 try {
   const savedOrigin = localStorage.getItem("inbox-origin");
@@ -6,7 +8,16 @@ try {
 } catch (error) {
   console.warn("Couldn't read the preferred Facebook host.", error);
 }
+if (isPinned) inboxUrl = messengerUrl(new URLSearchParams(location.hash.slice(1)).get("inbox")) ?? inboxUrl;
+
+function messengerUrl(value) {
+  const url = typeof value === "string" ? URL.parse(value) : null;
+  if (url && facebookOrigins.includes(url.origin) && url.pathname.startsWith("/messages/")) return url.href;
+}
+
 const frame = document.querySelector("#inbox");
+const toolbar = document.querySelector("header");
+const options = document.querySelector("#options");
 const status = document.querySelector("#status");
 const reload = document.querySelector("#reload");
 const preview = document.querySelector("#image-preview");
@@ -19,9 +30,14 @@ let inboxRulesReady = false;
 
 window.addEventListener("message", (event) => {
   if (event.source === frame.contentWindow && facebookOrigins.includes(event.origin) && event.data?.type === "request-messenger-panel-id") {
-    event.source.postMessage({ type: "messenger-panel-id", panelId }, event.origin);
+    event.source.postMessage({ type: "messenger-panel-id", panelId, pinned: isPinned }, event.origin);
     clearTimeout(inboxTimeout);
     frame.hidden = false;
+    toolbar.hidden = isPinned;
+    if (isPopout) {
+      toolbar.setAttribute("popover", "auto");
+      options.hidden = false;
+    }
     status.hidden = true;
     inboxUrl = `${event.origin}/messages/`;
     try {
@@ -102,28 +118,108 @@ async function configureInboxRules() {
 
 function showError(message, error) {
   console.error(error);
+  showToolbar();
   status.textContent = message;
   status.hidden = false;
+}
+
+function showToolbar() {
+  toolbar.removeAttribute("popover");
+  toolbar.hidden = false;
+  options.hidden = true;
 }
 
 async function reloadInbox() {
   reload.disabled = true;
   clearTimeout(inboxTimeout);
   frame.hidden = true;
+  showToolbar();
   status.textContent = "Opening Messenger…";
   status.hidden = false;
 
   try {
     await openInbox();
   } catch (error) {
-    showError("Couldn't load the sidebar. Check Facebook site access or use Open in tab.", error);
+    showError("Couldn't load Messenger. Check Facebook site access or use Open in tab.", error);
   } finally {
     reload.disabled = false;
   }
 }
 
+function currentConversation() {
+  if (frame.hidden) return inboxUrl;
+
+  const { port1, port2 } = new MessageChannel();
+  return new Promise((resolve) => {
+    const finish = (url) => {
+      clearTimeout(timeout);
+      port1.close();
+      resolve(messengerUrl(url) ?? inboxUrl);
+    };
+    const timeout = setTimeout(finish, 300);
+    port1.onmessage = (event) => finish(event.data);
+    frame.contentWindow.postMessage({ type: "request-messenger-url" }, new URL(inboxUrl).origin, [port2]);
+  });
+}
+
+const keepOnTop = document.querySelector("#keep-on-top");
+const pinStatus = document.querySelector("#pin-status");
+keepOnTop.hidden = !isPopout || !window.documentPictureInPicture;
+keepOnTop.addEventListener("click", async () => {
+  const pictureInPicture = window.documentPictureInPicture;
+  if (pictureInPicture.window) {
+    pictureInPicture.window.close();
+    return;
+  }
+
+  keepOnTop.disabled = true;
+  pinStatus.hidden = true;
+  let pinnedWindow;
+  try {
+    const opening = pictureInPicture.requestWindow({
+      width: window.innerWidth,
+      height: window.innerHeight,
+      disallowReturnToOpener: true,
+    });
+    const conversation = currentConversation();
+    pinnedWindow = await opening;
+    const inbox = await conversation;
+    if (pinnedWindow.closed) return;
+
+    const pinnedDocument = pinnedWindow.document;
+    pinnedDocument.title = "Messenger";
+    pinnedDocument.body.style.margin = "0";
+    const panel = pinnedDocument.createElement("iframe");
+    panel.title = "Messenger";
+    panel.style.cssText = "display: block; width: 100%; height: 100dvh; border: 0";
+    const hash = new URLSearchParams({ inbox });
+    panel.src = chrome.runtime.getURL("panel.html") + `?pinned#${hash}`;
+    pinnedDocument.body.append(panel);
+    keepOnTop.setAttribute("aria-pressed", "true");
+    pinnedWindow.addEventListener("pagehide", () => {
+      keepOnTop.setAttribute("aria-pressed", "false");
+    }, { once: true });
+    const openerTab = await chrome.tabs.getCurrent();
+    if (openerTab && !pinnedWindow.closed) {
+      await chrome.windows.update(openerTab.windowId, { state: "minimized" }).catch(console.warn);
+    }
+  } catch (error) {
+    pinnedWindow?.close();
+    console.error(error);
+    pinStatus.textContent = "Couldn't pin Messenger. Try Keep on top again.";
+    pinStatus.hidden = false;
+  } finally {
+    keepOnTop.disabled = false;
+  }
+});
+
+toolbar.addEventListener("click", (event) => {
+  if (event.target.closest("button") && toolbar.matches(":popover-open")) toolbar.hidePopover();
+});
 reload.addEventListener("click", reloadInbox);
-document.querySelector("#collapse").addEventListener("click", ({ currentTarget: button }) => {
+const collapse = document.querySelector("#collapse");
+collapse.hidden = isPopout || isPinned;
+collapse.addEventListener("click", ({ currentTarget: button }) => {
   // Closing Chrome's panel unloads the inbox. Hide the live frame in place.
   const expanded = button.getAttribute("aria-expanded") === "false";
   button.setAttribute("aria-expanded", String(expanded));
@@ -131,7 +227,12 @@ document.querySelector("#collapse").addEventListener("click", ({ currentTarget: 
 });
 document.querySelector("#open-in-tab").addEventListener("click", async () => {
   try {
-    await chrome.tabs.create({ url: inboxUrl });
+    if (isPopout || isPinned) {
+      const opened = await chrome.runtime.sendMessage({ type: "open-chat-link", url: inboxUrl });
+      if (!opened) throw new Error("Messenger tab did not open.");
+    } else {
+      await chrome.tabs.create({ url: inboxUrl });
+    }
   } catch (error) {
     showError("Couldn't open Messenger in a new tab.", error);
   }

@@ -7,7 +7,7 @@ const source = fs.readFileSync(__dirname + "/panel.js", "utf8");
 const www = "https://www.facebook.com";
 const web = "https://web.facebook.com";
 
-async function createPanel(savedOrigin, storageFails = false, ruleFails = false) {
+async function createPanel(savedOrigin, storageFails = false, ruleFails = false, search = "", hash = "") {
   const elements = new Map();
   const listeners = {};
   const timers = new Map();
@@ -18,6 +18,7 @@ async function createPanel(savedOrigin, storageFails = false, ruleFails = false)
       events: {},
       addEventListener(type, handler) { this.events[type] = handler; },
       querySelector: element,
+      setAttribute(name, value) { this[name] = value; },
       removeAttribute(name) { delete this[name]; },
       showModal() { this.open = true; },
     });
@@ -26,6 +27,7 @@ async function createPanel(savedOrigin, storageFails = false, ruleFails = false)
   element("#inbox").contentWindow = { postMessage() {} };
   vm.runInNewContext(source, {
     document: { querySelector: element },
+    location: { search, hash },
     window: { addEventListener(type, handler) { listeners[type] = handler; } },
     crypto: { randomUUID: () => "panel-id" },
     localStorage: {
@@ -49,6 +51,7 @@ async function createPanel(savedOrigin, storageFails = false, ruleFails = false)
       },
     },
     URL,
+    URLSearchParams,
     console: { warn() {}, error() {} },
     setTimeout(handler) { const id = Symbol(); timers.set(id, handler); return id; },
     clearTimeout(id) { timers.delete(id); },
@@ -127,4 +130,36 @@ test("unloads the previous media type and clears media on close", async () => {
   assert.equal(panel.element("img").src, undefined);
   panel.element("#image-preview").events.close();
   assert.equal(panel.element("#attachment").src, undefined);
+});
+
+test("moves the popout actions into a menu after the inbox loads", async () => {
+  const popout = await createPanel(undefined, false, false, "?popout");
+  assert.equal(popout.element("#collapse").hidden, true);
+  assert.equal(popout.element("#options").hidden, true);
+  popout.ready(www);
+  assert.equal(popout.element("header").popover, "auto");
+  assert.equal(popout.element("#options").hidden, false);
+  await popout.reload();
+  assert.equal(popout.element("header").popover, undefined);
+  assert.equal(popout.element("#options").hidden, true);
+  const sidebar = await createPanel();
+  sidebar.ready(www);
+  assert.equal(sidebar.element("#collapse").hidden, false);
+  assert.equal(sidebar.element("header").popover, undefined);
+});
+
+test("starts the pinned panel in the selected conversation and rejects foreign URLs", async () => {
+  const conversation = web + "/messages/t/123";
+  const pinned = await createPanel(undefined, false, false, "?pinned", `#${new URLSearchParams({ inbox: conversation })}`);
+  assert.equal(pinned.element("#inbox").src, conversation);
+  assert.equal(pinned.element("#collapse").hidden, true);
+  assert.equal(pinned.element("#keep-on-top").hidden, true);
+  assert.equal(pinned.element("header").hidden, false);
+  pinned.ready(web);
+  assert.equal(pinned.element("header").hidden, true);
+  await pinned.reload();
+  assert.equal(pinned.element("header").hidden, false);
+  const foreign = "https://example.com/messages/t/123";
+  const rejected = await createPanel(undefined, false, false, "?pinned", `#${new URLSearchParams({ inbox: foreign })}`);
+  assert.equal(rejected.element("#inbox").src, www + "/messages/");
 });
